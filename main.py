@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
-"""Exhibit A: One Wet Paw - original procedural illustration, stdlib only."""
-import math, os, struct, zlib
+"""Never Been Near It - original procedural illustration, stdlib only.
+
+A prim orange tabby sits beside a freshly toppled coffee mug, chin up,
+eyes slid as far from the mug as anatomy allows. The crossed paws are
+very neat. One of them is dipped in coffee. So is the chest. So is
+the floor, in a neat trail of pawprints leading straight to him.
+"""
+import math, os, random, struct, zlib
 
 W = H = 1024
 buf = bytearray(W * H * 3)
+rng = random.Random(1223)
 
 def clamp(v): return 0 if v < 0 else 255 if v > 255 else int(v)
 
@@ -16,7 +23,6 @@ def blend(x, y, c, a):
     buf[i+2] = clamp(buf[i+2] + (c[2] - buf[i+2]) * a)
 
 def smooth(d, soft=2.0):
-    # d<0 inside
     t = 0.5 - d / (2 * soft)
     return 0.0 if t <= 0 else 1.0 if t >= 1 else t * t * (3 - 2 * t)
 
@@ -37,7 +43,6 @@ def polygon(pts, c, a=1.0):
     n = len(pts)
     for y in range(max(0, int(min(ys))-2), min(H, int(max(ys))+3)):
         for x in range(max(0, int(min(xs))-2), min(W, int(max(xs))+3)):
-            # signed distance approx: min edge dist, sign by ray cast
             inside = False; dmin = 1e9
             for i in range(n):
                 x1, y1 = pts[i]; x2, y2 = pts[(i+1) % n]
@@ -61,6 +66,11 @@ def curve(pts, w, c, a=1.0):
     for i in range(len(pts)-1):
         segment(pts[i][0], pts[i][1], pts[i+1][0], pts[i+1][1], w, c, a)
 
+def bez(p0, p1, p2, n=24):
+    return [((1-t)**2*p0[0] + 2*(1-t)*t*p1[0] + t*t*p2[0],
+             (1-t)**2*p0[1] + 2*(1-t)*t*p1[1] + t*t*p2[1])
+            for t in (i/n for i in range(n+1))]
+
 def rrect(cx, cy, w, h, r, c, a=1.0, rot=0.0):
     R = math.hypot(w, h)/2 + 3
     ca, sa = math.cos(rot), math.sin(rot)
@@ -72,206 +82,306 @@ def rrect(cx, cy, w, h, r, c, a=1.0, rot=0.0):
             d = math.hypot(max(qx,0), max(qy,0)) + min(max(qx,qy), 0) - r
             blend(x, y, c, a * smooth(d))
 
-# ---------- palette ----------
-TEAL_D=(38,92,96); TEAL=(74,138,138); TEAL_L=(122,178,168)
-WOOD=(150,96,58); WOOD_D=(116,70,40); WOOD_L=(182,124,78)
-ORANGE=(238,145,52); ORANGE_D=(205,106,32); ORANGE_L=(252,178,92)
-CREAM=(255,240,214); PINK=(244,150,150); DARK=(52,36,28)
-COFFEE=(74,40,20); COFFEE_L=(122,72,34); RED=(216,64,54); RED_D=(172,42,40)
+def fur(cx, cy, rx, ry, c_dark, c_light, count, avoid=None):
+    """Short directional fur strokes clipped to an ellipse."""
+    placed = 0; tries = 0
+    while placed < count and tries < count * 30:
+        tries += 1
+        ang = rng.uniform(0, 2*math.pi); rr = math.sqrt(rng.uniform(0, 0.92))
+        x = cx + math.cos(ang)*rx*rr; y = cy + math.sin(ang)*ry*rr
+        if avoid and avoid(x, y): continue
+        ln = rng.uniform(14, 30); tilt = rng.uniform(-0.35, 0.35) + (x-cx)/rx*0.55
+        col = c_dark if rng.random() < 0.62 else c_light
+        segment(x, y, x + math.sin(tilt)*ln, y + math.cos(tilt)*ln,
+                rng.uniform(3.5, 5.5), col, rng.uniform(0.16, 0.34))
+        placed += 1
 
-# ---------- background: wall gradient ----------
+# ---------- palette ----------
+WALL_T=(196,205,176); WALL_B=(120,150,132)          # warm sage kitchen wall
+WOOD=(176,118,70); WOOD_D=(128,78,42); WOOD_L=(208,152,96)
+ORANGE=(240,150,54); ORANGE_D=(198,100,30); ORANGE_DD=(164,76,24)
+ORANGE_L=(253,186,102); CREAM=(255,242,220); PINK=(242,148,146)
+INK=(58,38,26); COFFEE=(78,42,20); COFFEE_D=(54,28,14); COFFEE_L=(140,84,40)
+RED=(214,58,48); RED_D=(164,36,34); RED_L=(242,110,90)
+SKY=(255,236,190); SKY2=(188,224,228)
+
+# ---------- wall ----------
 for y in range(H):
     t = y / H
-    c = tuple(clamp(TEAL_L[i]*(1-t) + TEAL_D[i]*t) for i in range(3))
-    row = bytes(c) * W
-    buf[y*W*3:(y+1)*W*3] = row
-# soft window light, upper right
-for rr,aa in [(380,0.025),(340,0.025),(300,0.03),(260,0.03),(220,0.035),(180,0.035),(140,0.04)]:
-    ellipse(820, 190, rr, rr*0.76, (255,246,205), aa)
-# framed picture (tiny, far left) - a fish, cat's alibi decor
-rrect(118, 168, 168, 136, 12, (96,64,42))
-rrect(118, 168, 148, 116, 8, (250,243,225))
-polygon([(78,168),(128,138),(128,198)], (96,160,180))
-ellipse(140,168,34,24,(96,160,180)); circle(152,162,5,DARK)
-# hanging plant top-left corner
-curve([(60,0),(58,60),(66,110)], 5, (52,110,74))
-for (lx,ly,lr) in [(44,70,-0.7),(80,86,0.7),(50,118,-0.5),(84,128,0.5),(64,150,0.1)]:
-    ellipse(lx,ly,16,30,(66,140,88),1.0,lr)
+    c = tuple(clamp(WALL_T[i]*(1-t) + WALL_B[i]*t) for i in range(3))
+    buf[y*W*3:(y+1)*W*3] = bytes(c) * W
+# subtle wall panels / wainscot line
+segment(0, 648, W, 648, 5, (104,132,112), 0.55)
+for px in (90, 300, 510):
+    rrect(px+70, 560, 150, 130, 10, (150,172,146), 0.35)
 
-# ---------- table ----------
-for y in range(712, H):
-    t = (y-712)/(H-712)
+# ---------- window, top right: morning, the light he is ignoring ----------
+rrect(812, 252, 356, 412, 18, (250,244,226))                 # frame
+rrect(812, 252, 322, 378, 12, SKY2)
+for y in range(70, 440):                                      # dawn gradient in glass
+    t = (y-70)/370
+    c = tuple(clamp(SKY[i]*(1-t) + SKY2[i]*t) for i in range(3))
+    for x in range(655, 970):
+        blend(x, y, c, 0.85)
+circle(898, 158, 52, (255,214,110))                           # sun
+circle(898, 158, 70, (255,226,150), 0.35)
+ellipse(730, 392, 150, 62, (140,182,140), 0.9)                # hills
+ellipse(920, 408, 140, 56, (112,164,124), 0.9)
+ellipse(726, 150, 62, 22, (255,255,255), 0.85)                # cloud
+ellipse(770, 138, 44, 18, (255,255,255), 0.85)
+segment(812, 64, 812, 442, 16, (250,244,226))                 # mullions
+segment(640, 252, 984, 252, 16, (250,244,226))
+rrect(812, 252, 356, 412, 18, INK, 0.0)
+# curtains
+polygon([(632,44),(700,44),(684,300),(700,470),(648,470),(636,280)], (196,84,72))
+polygon([(992,44),(924,44),(940,300),(924,470),(976,470),(988,280)], (196,84,72))
+for cx0 in (656, 676, 948, 968):
+    curve([(cx0,60),(cx0-6,260),(cx0,450)], 7, (164,60,52), 0.7)
+segment(618, 44, 1006, 44, 12, (120,84,52))                   # rod
+circle(614, 44, 14, (120,84,52)); circle(1010, 44, 14, (120,84,52))
+# plant on the sill
+rrect(700, 462, 64, 52, 8, (184,96,62))
+for (lx, ly, lr) in [(678,414,-0.6),(700,398,0.0),(724,414,0.6),(688,428,-0.3),(714,428,0.3)]:
+    ellipse(lx, ly, 15, 30, (72,146,92), 1.0, lr)
+# light beam slanting down-left onto the table
+polygon([(660,120),(950,430),(760,900),(330,760)], (255,240,190), 0.05)
+polygon([(700,90),(880,360),(640,860),(420,720)], (255,244,200), 0.04)
+
+# ---------- shelf, top left: jars he also knows nothing about ----------
+segment(30, 196, 196, 196, 14, (128,84,50))
+segment(30, 204, 196, 204, 6, (96,60,36), 0.7)
+for (jx, jw, jh, jc) in [(76,56,84,(232,220,196)), (142,48,66,(214,120,88))]:
+    rrect(jx, 196-jh/2, jw, jh, 10, jc)
+    rrect(jx, 196-jh-6, jw*0.72, 16, 6, (128,84,50))
+    ellipse(jx-jw*0.22, 196-jh*0.62, 7, jh*0.26, (255,255,255), 0.45)
+segment(46, 196, 46, 232, 10, (96,60,36)); segment(180, 196, 180, 232, 10, (96,60,36))
+
+# ---------- table: perspective planks ----------
+HOR = 684
+for y in range(HOR, H):
+    t = (y-HOR)/(H-HOR)
     c = tuple(clamp(WOOD_L[i]*(1-t) + WOOD_D[i]*t) for i in range(3))
     buf[y*W*3:(y+1)*W*3] = bytes(c) * W
-segment(0,712,W,712,6,WOOD_D,0.8)
-for yy in (800, 892, 968):
-    segment(0,yy,W,yy,4,WOOD_D,0.35)
-for (gx,gy,gl) in [(120,760,180),(700,845,220),(240,930,260),(820,950,150)]:
-    curve([(gx,gy),(gx+gl*0.5,gy+6),(gx+gl,gy)], 3, WOOD_D, 0.30)
+segment(0, HOR, W, HOR, 7, WOOD_D, 0.85)
+for fx in (-420, -60, 300, 660, 1020, 1380):                  # plank seams converge
+    segment(512 + (fx-512)*0.32, HOR, fx, H, 5, WOOD_D, 0.42)
+for (gy, ga) in [(742,0.30),(816,0.34),(902,0.38)]:           # cross grain
+    curve([(0,gy),(340,gy+8),(680,gy-4),(1024,gy+6)], 4, WOOD_D, ga)
+for _ in range(46):                                           # wood grain strokes
+    gx, gy = rng.uniform(0, 980), rng.uniform(HOR+18, 1000)
+    gl = rng.uniform(40, 130)
+    curve([(gx,gy),(gx+gl*0.5,gy+rng.uniform(-4,4)),(gx+gl,gy)], 3, WOOD_D, 0.20)
+ellipse(700, 830, 330, 120, (255,226,170), 0.13)              # pooled window light
 
-# ---------- coffee spill (evidence, foreground right) ----------
-ellipse(742, 884, 262, 86, COFFEE)
-ellipse(620, 856, 150, 58, COFFEE)
-ellipse(880, 850, 150, 54, COFFEE)
-ellipse(742, 884, 262, 86, COFFEE_L, 0.0)
-ellipse(700, 862, 170, 42, COFFEE_L, 0.55)
-ellipse(640, 848, 80, 20, (170,110,60), 0.5)
-for (dx,dy,dr) in [(468,902,16),(500,940,11),(950,930,18),(985,884,10),(560,968,12)]:
-    ellipse(dx,dy,dr,dr*0.55,COFFEE)
-# pawprint trail: from spill toward the cat (the prosecution rests)
-def pawprint(cx, cy, s, rot, a=0.92):
-    ellipse(cx, cy, 17*s, 13*s, COFFEE, a, rot)
-    for (ox,oy) in [(-20,-14),(-7,-20),(7,-20),(20,-14)]:
-        ca,sa = math.cos(rot), math.sin(rot)
-        ellipse(cx+ox*s*ca-oy*s*sa, cy+ox*s*sa+oy*s*ca, 6.5*s, 8.5*s, COFFEE, a, rot)
-pawprint(560, 884, 0.95, -0.5)
-pawprint(492, 916, 0.9, -0.9)
-pawprint(428, 892, 0.85, -0.4)
+# ---------- contact shadows ----------
+ellipse(368, 918, 292, 56, (70,40,20), 0.38)
+ellipse(800, 902, 238, 48, (70,40,20), 0.40)
 
-# ---------- cat shadow ----------
-ellipse(408, 896, 270, 52, (60,34,18), 0.35)
+# ---------- tail: curled tight on the FAR side from the mug ----------
+tail = bez((196,760),(66,860),(150,946)) + bez((150,946),(216,984),(306,968))[1:]
+curve(tail, 74, INK, 0.9)
+curve(tail, 62, ORANGE)
+curve(tail, 30, ORANGE_L, 0.35)
+for (tx, ty, ta) in [(118,884,0.9),(188,950,0.3)]:
+    segment(tx-8, ty-28, tx+10, ty+28, 17, ORANGE_D, 0.9)
+ellipse(318, 964, 44, 29, CREAM, 1.0, -0.15)                  # tail tip, tucked away
 
-# ---------- tail curled around front ----------
-curve([(640,830),(700,884),(620,930),(470,936),(330,918)], 62, ORANGE)
-curve([(640,830),(700,884),(620,930),(470,936),(330,918)], 62, ORANGE_D, 0.0)
-for (tx,ty) in [(668,866),(600,916),(500,934)]:
-    segment(tx,ty-26,tx-8,ty+26,16,ORANGE_D,0.85)
-ellipse(318,914,44,30,CREAM)  # tail tip
+# ---------- body: seated prim, chest out, chin up ----------
+ellipse(368, 742, 248, 226, INK, 0.9)                         # outline mass
+ellipse(368, 738, 238, 218, ORANGE)
+ellipse(368, 660, 196, 210, ORANGE)
+ellipse(368, 652, 186, 202, ORANGE_L, 0.28)
+ellipse(196, 786, 84, 140, ORANGE_D, 0.50, 0.22)              # haunch shade
+ellipse(540, 786, 84, 140, ORANGE_D, 0.42, -0.22)
+ellipse(560, 700, 60, 150, (255,214,150), 0.35, -0.2)         # rim light, window side
+fur(368, 742, 228, 208, ORANGE_D, ORANGE_L, 260,
+    avoid=lambda x, y: ((x-368)/112)**2 + ((y-712)/158)**2 < 1.0)
+for (sx, sy, rot) in [(222,700,0.55),(208,778,0.4),(514,700,-0.55),(528,778,-0.4)]:
+    segment(sx-36*math.cos(rot), sy-36*math.sin(rot),
+            sx+36*math.cos(rot), sy+36*math.sin(rot), 16, ORANGE_D, 0.85)
+# cream chest bib
+ellipse(368, 712, 112, 160, CREAM)
+ellipse(368, 640, 88, 92, CREAM)
+fur(368, 712, 104, 150, (232,206,170), (255,250,238), 90)
 
-# ---------- body: seated, prim, upright ----------
-ellipse(408, 730, 238, 210, ORANGE)            # haunches
-ellipse(408, 648, 188, 216, ORANGE)            # torso
-ellipse(408, 690, 118, 168, CREAM)             # chest bib
-# side haunch shading + stripes
-ellipse(232, 760, 74, 130, ORANGE_D, 0.45, 0.25)
-ellipse(584, 760, 74, 130, ORANGE_D, 0.45, -0.25)
-for (sx,sy,rot) in [(238,690,0.5),(228,756,0.4),(578,690,-0.5),(588,756,-0.4)]:
-    segment(sx-34*math.cos(rot), sy-34*math.sin(rot), sx+34*math.cos(rot), sy+34*math.sin(rot), 15, ORANGE_D, 0.8)
-ellipse(306, 622, 34, 44, ORANGE)
-ellipse(510, 622, 34, 44, ORANGE)
-# front legs straight down, paws together (too neat)
-segment(356, 700, 352, 868, 66, ORANGE)
-segment(460, 700, 464, 868, 66, ORANGE)
-segment(356, 700, 352, 868, 66, ORANGE_L, 0.25)
-ellipse(350, 884, 52, 34, CREAM)               # left paw, clean
-ellipse(466, 884, 52, 34, COFFEE)              # right paw: DIPPED. Exhibit A.
-ellipse(466, 876, 40, 24, COFFEE_L, 0.7)
-for tx in (332, 350, 368):
-    segment(tx, 862, tx, 884, 5, ORANGE_D, 0.7)
-for tx in (448, 466, 484):
-    segment(tx, 862, tx, 884, 5, DARK, 0.6)
-curve([(512,896),(518,922)], 9, COFFEE)
-ellipse(519,934,8,11,COFFEE)
-# hind paws peeking at sides
-ellipse(206, 884, 62, 36, ORANGE); ellipse(610, 884, 62, 36, ORANGE)
-ellipse(196, 890, 40, 24, CREAM);  ellipse(620, 890, 40, 24, CREAM)
+def pawprint(cx, cy, s, rot, c=COFFEE, a=0.95):
+    ellipse(cx, cy, 20*s, 15*s, c, a, rot)
+    ca, sa = math.cos(rot), math.sin(rot)
+    for (ox, oy) in [(-24,-16),(-8,-23),(8,-23),(24,-16)]:
+        ellipse(cx+ox*s*ca-oy*s*sa, cy+ox*s*sa+oy*s*ca, 7.5*s, 10*s, c, a, rot)
 
-# ---------- head: HUGE, innocent ----------
-# ears first
-polygon([(196,318),(226,96),(392,196)], ORANGE)
-polygon([(620,318),(590,96),(424,196)], ORANGE)
-polygon([(228,300),(246,140),(364,212)], PINK)
-polygon([(588,300),(570,140),(452,212)], PINK)
-ellipse(408, 392, 272, 240, ORANGE)            # skull/cheeks
-ellipse(408, 452, 210, 168, ORANGE_L, 0.35)
-# cheek fluff
-polygon([(150,430),(196,520),(140,540),(212,596),(300,560)], ORANGE)
-polygon([(666,430),(620,520),(676,540),(604,596),(516,560)], ORANGE)
-# forehead tabby stripes
-for (sx,sl) in [(330,64),(408,84),(486,64)]:
-    segment(sx, 176, sx, 176+sl, 17, ORANGE_D, 0.85)
-# cream muzzle
-ellipse(408, 516, 148, 96, CREAM)
-ellipse(330, 496, 84, 66, CREAM)
-ellipse(486, 496, 84, 66, CREAM)
-# blush of innocence
-ellipse(252, 500, 44, 26, PINK, 0.45)
-ellipse(564, 500, 44, 26, PINK, 0.45)
+# evidence stamped right on the bib
+pawprint(404, 700, 1.05, 0.35, COFFEE, 0.88)
+ellipse(438, 748, 7, 12, COFFEE, 0.8)                         # a drip escaping down the bib
 
-# eyes: enormous, round, pleading - staring straight at viewer
-for ex in (296, 520):
-    ellipse(ex, 392, 74, 86, (255,255,255))            # sclera
-    ellipse(ex, 398, 56, 68, (64,150,92))              # iris green
-    ellipse(ex, 398, 56, 68, (30,110,64), 0.35)
-    ellipse(ex, 402, 27, 40, (18,16,14))               # pupil
-    circle(ex-20, 366, 17, (255,255,255))              # big highlight
-    circle(ex+18, 430, 8, (255,255,255), 0.9)          # small highlight
-    # upper eyelid line
-    curve([(ex-72,368),(ex-40,318),(ex+6,306),(ex+52,322),(ex+74,366)], 10, DARK, 0.9)
-    # raised innocent brows
-    curve([(ex-56,290),(ex-36,272),(ex-8,264),(ex+22,266),(ex+46,282)], 8, ORANGE_D, 0.85)
+# ---------- crossed front legs: VERY neat. Too neat. ----------
+# left leg crosses over to the right, right leg under to the left
+curve(bez((448,688),(428,792),(350,892)), 74, INK, 0.9)       # under-leg outline
+curve(bez((448,688),(428,792),(350,892)), 62, ORANGE)
+curve(bez((292,688),(330,800),(474,876)), 74, INK, 0.9)       # over-leg outline
+curve(bez((292,688),(330,800),(474,876)), 62, ORANGE)
+curve(bez((292,688),(330,800),(474,876)), 24, ORANGE_L, 0.4)
+for (sx, sy) in [(322,770),(392,842),(438,758)]:
+    segment(sx-24, sy-12, sx+24, sy+12, 13, ORANGE_D, 0.75)
+# clean paw, tucked left, immaculate
+ellipse(338, 904, 58, 36, INK, 0.9)
+ellipse(338, 900, 52, 31, CREAM)
+for tx in (316, 338, 360):
+    segment(tx, 880, tx, 904, 5, ORANGE_D, 0.7)
+# THE paw, crossed on top at right: dipped to the wrist in coffee
+ellipse(488, 886, 70, 42, INK, 0.9)
+ellipse(488, 882, 64, 37, COFFEE)
+ellipse(472, 868, 44, 22, COFFEE_L, 0.8)
+ellipse(454, 860, 17, 9, (220,170,110), 0.9)                  # wet shine
+for tx in (460, 488, 516):
+    segment(tx, 856, tx, 886, 6, COFFEE_D, 0.85)
+curve([(540,896),(550,930)], 11, COFFEE)                      # drip off the guilty paw
+ellipse(551, 946, 10, 14, COFFEE)
+# hind paws peeking out, both spotless, naturally
+ellipse(178, 900, 66, 38, ORANGE); ellipse(168, 906, 44, 26, CREAM)
+ellipse(558, 900, 62, 36, ORANGE); ellipse(568, 906, 42, 24, CREAM)
 
-# nose + tiny "who, me?" mouth
-polygon([(382,492),(434,492),(408,522)], (226,104,116))
-curve([(408,522),(408,538)], 6, DARK, 0.85)
-curve([(408,538),(382,554),(356,546)], 7, DARK, 0.9)
-curve([(408,538),(434,554),(460,546)], 7, DARK, 0.9)
-# chin dot
-circle(408, 578, 5, ORANGE_D, 0.6)
-# whiskers
-for (x1,y1,x2,y2) in [(300,500,120,462),(296,528,116,528),(302,554,140,592),
-                      (516,500,696,462),(520,528,700,528),(514,554,676,592)]:
+# ---------- head: big, turned AWAY, deadpan ----------
+# left ear: tall, unbothered. right ear: rotated flat toward the mug. listening.
+polygon([(168,330),(196,92),(372,196)], INK)
+polygon([(178,322),(204,110),(362,202)], ORANGE)
+polygon([(212,300),(226,150),(330,214)], PINK)
+polygon([(520,196),(700,150),(612,344)], INK)                # swivelled ear, outline
+polygon([(528,204),(682,162),(606,330)], ORANGE)
+polygon([(556,222),(648,190),(600,306)], PINK)
+ellipse(368, 398, 278, 244, INK, 0.92)                        # head outline mass
+ellipse(368, 392, 268, 236, ORANGE)
+ellipse(368, 330, 230, 170, ORANGE_L, 0.30)                   # crown light
+ellipse(150, 470, 80, 130, ORANGE_D, 0.38, 0.25)              # cheek shade, away side
+ellipse(590, 440, 66, 140, (255,214,150), 0.38, -0.2)         # rim light, mug side
+# cheek fluff spikes
+polygon([(118,440),(168,540),(106,556),(188,624),(268,576)], ORANGE)
+polygon([(618,440),(568,540),(630,556),(548,624),(468,576)], ORANGE)
+fur(368, 392, 258, 226, ORANGE_D, ORANGE_L, 300,
+    avoid=lambda x, y: (250 < x < 500 and 430 < y < 620) or
+                       ((x-258)/78)**2 + ((y-384)/66)**2 < 1.15 or
+                       ((x-478)/78)**2 + ((y-384)/66)**2 < 1.15)
+for (sx, sl) in [(286,66),(368,88),(450,66)]:                 # forehead stripes
+    segment(sx, 172, sx-6, 172+sl, 18, ORANGE_D, 0.85)
+# muzzle pushed up-left: chin high, nose in the air
+ellipse(338, 512, 150, 98, CREAM)
+ellipse(262, 492, 86, 68, CREAM)
+ellipse(420, 496, 82, 64, CREAM)
+ellipse(214, 500, 42, 24, PINK, 0.35)                         # faint blush, one side only
+
+# eyes: half-lidded, pupils slid HARD left, away from the scene of the crime
+for ex in (258, 478):
+    ellipse(ex, 388, 80, 68, INK)                             # liner mass
+    ellipse(ex, 390, 74, 62, (255,255,255))
+    ellipse(ex-30, 396, 42, 52, (58,148,90))                  # iris, parked at far left
+    ellipse(ex-30, 396, 42, 52, (28,104,60), 0.35)
+    ellipse(ex-38, 398, 17, 34, (16,14,12))                   # pupil at the very edge
+    circle(ex-48, 372, 11, (255,255,255))
+    circle(ex-18, 420, 6, (255,255,255), 0.9)
+    # heavy unimpressed lid across the top third
+    polygon([(ex-78,372),(ex-40,330),(ex+30,326),(ex+78,366),
+             (ex+40,352),(ex-20,350),(ex-60,360)], ORANGE)
+    curve([(ex-76,368),(ex-30,350),(ex+34,348),(ex+76,364)], 9, INK, 0.95)
+    # flat brow: not raised, not worried, never worried
+    curve([(ex-58,306),(ex-10,296),(ex+44,300)], 9, ORANGE_DD, 0.9)
+# one brow fractionally higher. the only tell.
+curve([(420,290),(468,280),(522,286)], 9, ORANGE_DD, 0.0)
+
+# nose in the air + flat deadpan mouth, shifted away from the mug
+polygon([(316,478),(368,478),(342,506)], (224,102,114))
+curve([(342,506),(342,520)], 6, INK, 0.85)
+curve([(292,532),(342,526),(392,532)], 8, INK, 0.95)         # a ruler-straight denial
+# whiskers: swept forward, alert despite everything
+for (x1,y1,x2,y2) in [(252,492,64,438),(248,520,58,518),(254,546,84,590),
+                      (430,492,612,446),(434,520,622,522),(428,546,600,592)]:
     segment(x1,y1,x2,y2,5,(255,252,244),0.95)
 
-# ---------- tipped mug (foreground right, on its side) ----------
-# handle: big loop sticking UP so it reads "mug" at thumbnail size
-hp=[(838,716),(862,668),(896,640),(934,638),(958,664),(962,708),(940,744),(914,760)]
-curve(hp, 40, RED_D)
-curve(hp, 26, RED)
-curve([(856,696),(884,656),(922,650)], 9, (255,190,175), 0.7)
-# body: horizontal cylinder tilted slightly, shorter & fatter
-rrect(796, 790, 282, 208, 48, RED, 1.0, -0.08)
-rrect(796, 758, 282, 128, 48, (236,96,82), 0.55, -0.08)   # top light
-rrect(796, 852, 282, 76, 38, RED_D, 0.65, -0.08)          # bottom shade
-# white band + paw emblem on mug
-rrect(846, 790, 56, 198, 22, CREAM, 0.95, -0.08)
-ellipse(846, 804, 21, 17, RED, 1.0, -0.08)
-for (ox,oy) in [(-25,-25),(-8,-31),(8,-31),(25,-25)]:
-    ellipse(846+ox, 804+oy, 7, 9, RED)
-# opening facing left toward spill: wide rim + dark coffee inside
-ellipse(662, 798, 64, 102, CREAM, 1.0, -0.08)
-ellipse(662, 798, 50, 88, COFFEE, 1.0, -0.08)
-ellipse(652, 770, 28, 50, COFFEE_L, 0.85, -0.08)
-ellipse(640, 742, 12, 20, (190,130,80), 0.8, -0.08)
-# coffee dribble from rim to puddle
-curve([(640,872),(626,902),(612,924)], 20, COFFEE)
-ellipse(608, 932, 30, 13, COFFEE)
-# mug highlight streak
-curve([(726,722),(796,710),(862,714)], 12, (255,210,200), 0.55)
+ellipse(246, 622, 62, 26, ORANGE, 1.0, 0.35)
+ellipse(492, 622, 62, 26, ORANGE, 1.0, -0.35)
+# bib top redrawn over the head-outline arc; evidence print fully visible
+ellipse(368, 692, 100, 118, CREAM)
+fur(368, 692, 92, 108, (232,206,170), (255,250,238), 50)
+pawprint(368, 678, 1.25, 0.3, COFFEE, 0.9)
+ellipse(398, 726, 7, 13, COFFEE, 0.8)
+# crossed legs redrawn over the bib so the prim X reads cleanly
+curve(bez((448,688),(428,792),(350,892)), 74, INK, 0.9)
+curve(bez((448,688),(428,792),(350,892)), 62, ORANGE)
+curve(bez((292,688),(330,800),(474,876)), 74, INK, 0.9)
+curve(bez((292,688),(330,800),(474,876)), 62, ORANGE)
+curve(bez((292,688),(330,800),(474,876)), 24, ORANGE_L, 0.4)
+for (sx, sy) in [(322,770),(392,842),(438,758)]:
+    segment(sx-24, sy-12, sx+24, sy+12, 13, ORANGE_D, 0.75)
+ellipse(338, 904, 58, 36, INK, 0.9)
+ellipse(338, 900, 52, 31, CREAM)
+for tx in (316, 338, 360):
+    segment(tx, 880, tx, 904, 5, ORANGE_D, 0.7)
+ellipse(488, 886, 70, 42, INK, 0.9)
+ellipse(488, 882, 64, 37, COFFEE)
+ellipse(472, 868, 44, 22, COFFEE_L, 0.8)
+ellipse(454, 860, 17, 9, (220,170,110), 0.9)
+for tx in (460, 488, 516):
+    segment(tx, 856, tx, 886, 6, COFFEE_D, 0.85)
+curve([(540,896),(550,930)], 11, COFFEE)
+ellipse(551, 946, 10, 14, COFFEE)
 
-# ---------- FRONT spill layer: coffee floods toward viewer, over table edge ----------
-ellipse(760, 946, 300, 74, COFFEE)
-ellipse(600, 924, 150, 52, COFFEE)
-ellipse(916, 918, 140, 48, COFFEE)
-ellipse(720, 924, 150, 30, COFFEE_L, 0.38)
-ellipse(650, 912, 70, 15, (170,110,60), 0.42)
-ellipse(856, 938, 56, 13, (170,110,60), 0.30)
-for (dx,dy,dr) in [(440,958,15),(398,930,10),(990,968,14)]:
-    ellipse(dx,dy,dr,dr*0.55,COFFEE)
-# pawprints ON the table walking from puddle to the wet paw (visible now)
-pawprint(392, 972, 0.9, -1.2)
-pawprint(308, 946, 0.85, -0.7)
-pawprint(238, 978, 0.8, -1.1)
-# drips over table front edge
-curve([(880,978),(878,1010)], 18, COFFEE)
-curve([(700,990),(700,1018)], 14, COFFEE)
+# ---------- THE MUG: foreground right, unmistakably a mug, on its side ----------
+# big C handle silhouetted up against the window light
+handle = bez((838,706),(1032,492),(958,790), 40)
+curve(handle, 62, INK, 0.92)
+curve(handle, 50, RED)
+curve(bez((856,680),(1002,540),(950,752), 32), 16, RED_L, 0.85)
+# body: fat horizontal cylinder, tilted, rim toward viewer-left
+rrect(796, 792, 348, 238, 56, INK, 0.92, -0.10)
+rrect(796, 788, 336, 228, 52, RED, 1.0, -0.10)
+rrect(796, 736, 336, 128, 52, RED_L, 0.55, -0.10)            # top light
+rrect(796, 866, 336, 82, 40, RED_D, 0.70, -0.10)             # underside shade
+rrect(872, 788, 62, 216, 24, CREAM, 0.96, -0.10)             # cream band (no emblem)
+curve([(700,706),(800,692),(900,700)], 13, (255,214,200), 0.6)  # gloss streak
+# rim: wide ellipse, coffee surface visible inside, tilting out
+ellipse(644, 800, 70, 112, INK, 0.92, -0.10)
+ellipse(644, 800, 64, 106, CREAM, 1.0, -0.10)
+ellipse(644, 800, 52, 92, COFFEE_D, 1.0, -0.10)
+ellipse(632, 764, 34, 56, COFFEE, 0.95, -0.10)
+ellipse(620, 736, 16, 26, COFFEE_L, 0.9, -0.10)
+ellipse(614, 722, 8, 13, (214,164,110), 0.9, -0.10)
+# ---------- spill: glossy, lobed, with a splash — not a flat blob ----------
+for (px, py, prx, pry) in [(800,942,232,58),(668,926,118,40),(928,922,116,40),
+                           (730,968,176,42),(884,964,138,38)]:
+    ellipse(px, py, prx, pry, COFFEE)
+ellipse(752, 928, 160, 32, COFFEE_L, 0.55)                   # glossy sheen
+ellipse(688, 918, 86, 15, (226,178,122), 0.6)
+ellipse(862, 948, 72, 13, (226,178,122), 0.42)
+ellipse(640, 940, 46, 11, (255,234,196), 0.55)               # window reflection
+curve(bez((600,958),(760,992),(952,956)), 7, COFFEE_L, 0.65)  # lit front rim of puddle
+for (dx, dy, dr) in [(992,966,15),(1010,922,10),(596,990,12)]:
+    ellipse(dx, dy, dr, dr*0.55, COFFEE)
+# coffee still pouring from the rim lip down to the puddle (over the spill)
+curve(bez((632,880),(640,916),(652,948)), 26, COFFEE)
+curve(bez((626,886),(634,916),(646,942)), 9, COFFEE_L, 0.85)
+# splash crown where the stream lands
+for (sx, sy) in [(612,916),(652,904),(688,918)]:
+    ellipse(sx, sy, 6, 11, COFFEE)
+    circle(sx, sy-22, 5, COFFEE)
+# steam: fat wavy ribbons rising from rim + puddle, bright against sage/red
+for (sx, ph, y0, hh) in [(624,0.0,800,250),(788,2.2,906,220),(906,4.0,900,180)]:
+    pts = [(sx + 42*math.sin(ph + t*3.4), y0 - t*hh) for t in (i/24 for i in range(25))]
+    ribbon = [(x-14, y) for x, y in pts] + [(x+14, y) for x, y in reversed(pts)]
+    polygon(ribbon, (255,255,255), 0.26)
+    ribbon2 = [(x-5, y) for x, y in pts] + [(x+5, y) for x, y in reversed(pts)]
+    polygon(ribbon2, (255,255,255), 0.34)
 
-# ---------- steam wisps from the spill (it JUST happened) ----------
-for (sx, ph) in [(716,0),(812,2.1)]:
-    pts = [(sx + 24*math.sin(ph + t*2.6), 806 - t*140) for t in [i/20 for i in range(21)]]
-    ribbon = [(x-8, y) for x, y in pts] + [(x+8, y) for x, y in reversed(pts)]
-    polygon(ribbon, (255,255,255), 0.22)
-    ribbon2 = [(x-3.5, y) for x, y in pts] + [(x+3.5, y) for x, y in reversed(pts)]
-    polygon(ribbon2, (255,255,255), 0.25)
+# ---------- pawprint trail: BIG, marching from puddle to the guilty paw ----------
+pawprint(516, 978, 1.55, -0.55)
+pawprint(398, 986, 1.6, -0.95)
 
-# ---------- vignette ----------
+# ---------- vignette + warm grade ----------
 for y in range(H):
     for x in range(0, W, 4):
-        d = math.hypot(x-512, y-512) / 724
-        if d > 0.72:
-            a = min(0.30, (d-0.72)*0.75)
+        d = math.hypot(x-500, y-500) / 724
+        if d > 0.74:
+            a = min(0.26, (d-0.74)*0.7)
             for xx in range(x, min(W, x+4)):
-                blend(xx, y, (20,30,34), a)
+                blend(xx, y, (34,30,22), a)
 
 def write_png(path):
     raw = b''.join(b'\x00' + bytes(buf[y*W*3:(y+1)*W*3]) for y in range(H))
